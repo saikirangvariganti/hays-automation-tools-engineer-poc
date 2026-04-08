@@ -1,0 +1,124 @@
+---
+# Ansible role: linux-baseline
+# Idempotent OS hardening, package management, and service lifecycle
+# for RHEL/Ubuntu hybrid compute nodes
+
+- name: Gather OS facts
+  ansible.builtin.setup:
+    gather_subset:
+      - distribution
+      - hardware
+
+- name: Ensure OS package cache is up to date (RedHat)
+  ansible.builtin.yum:
+    update_cache: true
+  when: ansible_os_family == "RedHat"
+
+- name: Ensure OS package cache is up to date (Debian)
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+  when: ansible_os_family == "Debian"
+
+- name: Install baseline security packages
+  ansible.builtin.package:
+    name: "{{ baseline_security_packages }}"
+    state: present
+
+- name: Remove disallowed packages
+  ansible.builtin.package:
+    name: "{{ disallowed_packages }}"
+    state: absent
+
+- name: Configure SSH hardening
+  ansible.builtin.template:
+    src: sshd_config.j2
+    dest: /etc/ssh/sshd_config
+    owner: root
+    group: root
+    mode: "0600"
+    validate: /usr/sbin/sshd -t -f %s
+  notify: restart sshd
+
+- name: Disable unused kernel modules
+  community.general.kernel_module:
+    name: "{{ item }}"
+    state: absent
+  loop: "{{ disabled_kernel_modules }}"
+
+- name: Set kernel security parameters (sysctl)
+  ansible.posix.sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value }}"
+    state: present
+    reload: true
+  loop:
+    - { key: "net.ipv4.ip_forward", value: "0" }
+    - { key: "net.ipv4.conf.all.accept_redirects", value: "0" }
+    - { key: "net.ipv4.conf.all.send_redirects", value: "0" }
+    - { key: "kernel.dmesg_restrict", value: "1" }
+    - { key: "fs.suid_dumpable", value: "0" }
+
+- name: Configure firewall rules (firewalld - RedHat)
+  ansible.posix.firewalld:
+    service: "{{ item }}"
+    permanent: true
+    state: enabled
+  loop: "{{ allowed_firewall_services }}"
+  when: ansible_os_family == "RedHat"
+  notify: reload firewalld
+
+- name: Configure NTP synchronisation
+  ansible.builtin.service:
+    name: chronyd
+    state: started
+    enabled: true
+  when: ansible_os_family == "RedHat"
+
+- name: Ensure auditd is running
+  ansible.builtin.service:
+    name: auditd
+    state: started
+    enabled: true
+
+- name: Deploy audit rules
+  ansible.builtin.copy:
+    content: |
+      -w /etc/passwd -p wa -k identity
+      -w /etc/sudoers -p wa -k sudoers
+      -w /var/log/auth.log -p wa -k auth_log
+      -a always,exit -F arch=b64 -S execve -k exec_commands
+    dest: /etc/audit/rules.d/baseline.rules
+    owner: root
+    group: root
+    mode: "0640"
+  notify: reload auditd
+
+- name: Configure log rotation
+  ansible.builtin.template:
+    src: logrotate.j2
+    dest: /etc/logrotate.d/baseline
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Create service accounts
+  ansible.builtin.user:
+    name: "{{ item.name }}"
+    shell: /sbin/nologin
+    create_home: false
+    system: true
+  loop: "{{ service_accounts }}"
+
+- name: Report configuration drift check
+  ansible.builtin.command:
+    cmd: /usr/bin/aide --check
+  register: aide_result
+  changed_when: false
+  failed_when: aide_result.rc not in [0, 1]
+  when: run_aide_check | default(false)
+
+- name: Print drift check summary
+  ansible.builtin.debug:
+    msg: "AIDE check exit code: {{ aide_result.rc }} — {{ 'CLEAN' if aide_result.rc == 0 else 'CHANGES DETECTED' }}"
+  when: run_aide_check | default(false)

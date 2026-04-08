@@ -1,0 +1,10 @@
+node_modules/
+.env
+.vscode/
+.DS_Store
+__pycache__/
+*.pyc
+.terraform/
+terraform/.terraform/
+terraform/tfplan*
+*.tfstate*

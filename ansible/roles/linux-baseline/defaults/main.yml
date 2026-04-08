@@ -1,0 +1,38 @@
+---
+# Default variables for linux-baseline role
+# Override in inventory group_vars or host_vars
+
+baseline_security_packages:
+  - aide
+  - auditd
+  - fail2ban
+  - chrony
+  - rsyslog
+  - libpam-pwquality
+
+disallowed_packages:
+  - telnet
+  - rsh
+  - rsh-server
+  - ypbind
+  - ypserv
+  - tftp
+  - tftp-server
+
+disabled_kernel_modules:
+  - cramfs
+  - freevxfs
+  - jffs2
+  - hfs
+  - hfsplus
+  - squashfs
+  - udf
+  - usb-storage
+
+allowed_firewall_services:
+  - ssh
+  - https
+
+service_accounts: []
+
+run_aide_check: false
